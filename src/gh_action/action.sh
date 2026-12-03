@@ -5,10 +5,8 @@ set -e
 WORKSPACE_DIR="$(pwd)"
 
 explicit_run_cmd() {
-  local cmd=""
-  cmd="$(printf '%s' "$*" | sed 's/^ *//g' | sed 's/ *$//g')"
-  printf '%s\n' "$> $cmd"
-  eval "$cmd"
+  printf '%s\n' "$> $*"
+  "$@"
 }
 
 # Convert "true"/"false" into command line args, returns "" if not defined
@@ -88,7 +86,10 @@ if [ -n "$INPUT_CONFIG_FILE" ]; then
 		exit 1
 	fi
 
-	ROOT_OPTIONS+=("$(eval_string_input "config_file" "--config %s" "$INPUT_CONFIG_FILE")") || exit 1
+	CONFIG_FILE_VALUE="$(printf '%s' "$INPUT_CONFIG_FILE" | tr -d ' ')"
+	if [ -n "$CONFIG_FILE_VALUE" ]; then
+		ROOT_OPTIONS+=("--config" "$CONFIG_FILE_VALUE")
+	fi
 fi
 
 ROOT_OPTIONS+=("$(eval_boolean_action_input "strict" "$INPUT_STRICT" "--strict" "")") || exit 1
@@ -116,11 +117,11 @@ else
 fi
 
 if [ -n "$INPUT_BUILD_METADATA" ]; then
-	ARGS+=("--build-metadata $INPUT_BUILD_METADATA")
+	ARGS+=("--build-metadata" "$INPUT_BUILD_METADATA")
 fi
 
 if [ -n "$INPUT_PRERELEASE_TOKEN" ]; then
-	ARGS+=("--prerelease-token $INPUT_PRERELEASE_TOKEN")
+	ARGS+=("--prerelease-token" "$INPUT_PRERELEASE_TOKEN")
 fi
 
 # Change to configured directory
@@ -178,12 +179,19 @@ fi
 # Copy inputs into correctly-named environment variables
 export GH_TOKEN="${INPUT_GITHUB_TOKEN}"
 
-# normalize extra spaces into single spaces as you combine the arguments
-CMD_ARGS="$(printf '%s' "${ROOT_OPTIONS[*]} version ${ARGS[*]}" | sed 's/  [ ]*/ /g' | sed 's/^ *//g')"
+# Combine the arguments into an array, dropping empty (undefined) options
+CMD=("$PSR_VENV_BIN/semantic-release")
+for opt in "${ROOT_OPTIONS[@]}"; do
+	if [ -n "$opt" ]; then CMD+=("$opt"); fi
+done
+CMD+=("version")
+for opt in "${ARGS[@]}"; do
+	if [ -n "$opt" ]; then CMD+=("$opt"); fi
+done
 
 # Make sure the workspace directory is owned by the external filesystem UID/GID no matter what
 # This is to ensure that after the action, and a commit was created, the files are owned by the external filesystem
 trap "chown -R $EXT_HOST_UID:$EXT_HOST_GID '$WORKSPACE_DIR'" EXIT
 
 # Run Semantic Release (explicitly use the GitHub action version)
-explicit_run_cmd "$PSR_VENV_BIN/semantic-release $CMD_ARGS"
+explicit_run_cmd "${CMD[@]}"
